@@ -1,0 +1,6 @@
+{
+  "name": "Kinbook",
+  "description": "Self-hosted Material 3 Expressive contacts manager and relationship calendar with shared labels, swipe actions, vCard/CSV sync, duplicate merging, and offline-first mobile PWA support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
