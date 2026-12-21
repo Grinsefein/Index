@@ -175,12 +175,57 @@ fun MergeFixScreen(
                             }
 
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Text(
-                                text = "Merged result: ${FormatUtils.getDisplayName(preview)} · ${preview.phones.size} phone${if (preview.phones.size == 1) "" else "s"} · ${preview.emails.size} email${if (preview.emails.size == 1) "" else "s"}" +
-                                    if (preview.birthday.isNotBlank()) " · Birthday kept" else "",
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Text(
+                                        text = "Merged result (all distinct values kept)",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                    Text(
+                                        text = FormatUtils.getDisplayName(preview) +
+                                            listOf(preview.jobTitle, preview.organization).filter { it.isNotBlank() }
+                                                .joinToString(" · ").let { if (it.isNotEmpty()) " — $it" else "" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                    if (preview.phones.isNotEmpty()) {
+                                        Text(
+                                            text = "Phones: ${preview.phones.joinToString(", ") { it.value }}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                                        )
+                                    }
+                                    if (preview.emails.isNotEmpty()) {
+                                        Text(
+                                            text = "Emails: ${preview.emails.joinToString(", ") { it.value }}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                                        )
+                                    }
+                                    if (preview.birthday.isNotBlank()) {
+                                        Text(
+                                            text = "Birthday: ${FormatUtils.formatShortDate(preview.birthday)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                                        )
+                                    }
+                                    if (preview.customFields.isNotEmpty()) {
+                                        Text(
+                                            text = "Custom: ${preview.customFields.joinToString(", ") { "${it.label}: ${it.value}" }}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

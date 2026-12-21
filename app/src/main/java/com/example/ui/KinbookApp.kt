@@ -1,5 +1,12 @@
 package com.example.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +50,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -85,6 +93,7 @@ import com.example.ui.screens.RemindersScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TrashScreen
 import com.example.ui.theme.KinbookTheme
+import com.example.ui.theme.MotionTokens
 
 private enum class SecondaryScreen {
     NONE,
@@ -145,7 +154,7 @@ fun KinbookApp(viewModel: KinbookViewModel) {
         else -> "Contacts"
     }
 
-    KinbookTheme(darkTheme = isDark) {
+    KinbookTheme(darkTheme = isDark, dynamicColor = state.dynamicColor) {
         if (state.isLoading) {
             Box(
                 modifier = Modifier
@@ -322,10 +331,31 @@ fun KinbookApp(viewModel: KinbookViewModel) {
                         }
                     }
 
-                    // Main Content
+                    // Main Content with M3 Emphasized transitions
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        val contentKey = when {
+                            secondaryScreen != SecondaryScreen.NONE -> "sec_${secondaryScreen.name}"
+                            showDetailFullScreen && selectedContact != null -> "detail_${selectedContact.id}"
+                            else -> "main"
+                        }
+                        AnimatedContent(
+                            targetState = contentKey,
+                            transitionSpec = {
+                                val enteringSub = targetState != "main"
+                                if (enteringSub) {
+                                    (fadeIn(tween(MotionTokens.PANEL_ENTER_MS, easing = MotionTokens.EmphasizedDecelerate)) +
+                                        slideInHorizontally(tween(MotionTokens.PANEL_ENTER_MS, easing = MotionTokens.EmphasizedDecelerate)) { it / 12 }) togetherWith
+                                        fadeOut(tween(MotionTokens.MICRO_MS))
+                                } else {
+                                    fadeIn(tween(MotionTokens.MICRO_MS)) togetherWith
+                                        (fadeOut(tween(MotionTokens.PANEL_EXIT_MS, easing = MotionTokens.EmphasizedAccelerate)) +
+                                            slideOutHorizontally(tween(MotionTokens.PANEL_EXIT_MS, easing = MotionTokens.EmphasizedAccelerate)) { it / 14 })
+                                }
+                            },
+                            label = "screen_transition",
+                        ) { key ->
                         when {
-                            secondaryScreen == SecondaryScreen.CALLING_CARD -> CallingCardScreen(
+                            key == "sec_${SecondaryScreen.CALLING_CARD.name}" -> CallingCardScreen(
                                 selfProfile = state.selfProfile,
                                 onBack = { secondaryScreen = SecondaryScreen.NONE },
                                 onEditProfile = { existing ->
@@ -340,13 +370,13 @@ fun KinbookApp(viewModel: KinbookViewModel) {
                                 },
                                 onNotify = viewModel::showToast,
                             )
-                            secondaryScreen == SecondaryScreen.OTHER_CONTACTS -> OtherContactsScreen(
+                            key == "sec_${SecondaryScreen.OTHER_CONTACTS.name}" -> OtherContactsScreen(
                                 contacts = state.otherContacts,
                                 onBack = { secondaryScreen = SecondaryScreen.NONE },
                                 onPromote = viewModel::promoteOtherContact,
                                 onTrash = viewModel::moveToTrash,
                             )
-                            secondaryScreen == SecondaryScreen.MERGE -> MergeFixScreen(
+                            key == "sec_${SecondaryScreen.MERGE.name}" -> MergeFixScreen(
                                 contacts = state.activeContacts,
                                 duplicateGroups = state.duplicateGroups,
                                 onBack = { secondaryScreen = SecondaryScreen.NONE },
@@ -357,7 +387,7 @@ fun KinbookApp(viewModel: KinbookViewModel) {
                                     viewModel.selectContact(c.id)
                                 },
                             )
-                            secondaryScreen == SecondaryScreen.LABELS -> LabelsScreen(
+                            key == "sec_${SecondaryScreen.LABELS.name}" -> LabelsScreen(
                                 currentUser = state.currentUser,
                                 members = state.members,
                                 labels = state.labels,
@@ -372,7 +402,7 @@ fun KinbookApp(viewModel: KinbookViewModel) {
                                 },
                                 onNotify = viewModel::showToast,
                             )
-                            secondaryScreen == SecondaryScreen.REMINDERS -> RemindersScreen(
+                            key == "sec_${SecondaryScreen.REMINDERS.name}" -> RemindersScreen(
                                 contacts = state.activeContacts,
                                 reminders = state.reminders,
                                 onBack = { secondaryScreen = SecondaryScreen.NONE },
@@ -385,27 +415,33 @@ fun KinbookApp(viewModel: KinbookViewModel) {
                                 onSnoozeReminder = viewModel::snoozeReminder,
                                 onDeleteReminder = viewModel::deleteReminder,
                             )
-                            secondaryScreen == SecondaryScreen.TRASH -> TrashScreen(
+                            key == "sec_${SecondaryScreen.TRASH.name}" -> TrashScreen(
                                 contacts = state.trashedContacts,
                                 onBack = { secondaryScreen = SecondaryScreen.NONE },
                                 onRestore = viewModel::restoreFromTrash,
                                 onPermanentDelete = viewModel::permanentDelete,
                                 onEmptyTrash = viewModel::emptyTrash,
+                                onBulkRestore = viewModel::bulkRestoreFromTrash,
+                                onBulkPermanentDelete = viewModel::bulkPermanentDelete,
                             )
-                            secondaryScreen == SecondaryScreen.SETTINGS -> SettingsScreen(
+                            key == "sec_${SecondaryScreen.SETTINGS.name}" -> SettingsScreen(
                                 currentUser = state.currentUser,
                                 members = state.members,
                                 darkMode = isDark,
+                                dynamicColor = state.dynamicColor,
+                                compactDensity = state.compactDensity,
                                 contactCount = state.activeContacts.size,
                                 otherContactsCount = state.otherContacts.size,
                                 onBack = { secondaryScreen = SecondaryScreen.NONE },
                                 onToggleDarkMode = { viewModel.toggleDarkMode(isDark) },
+                                onToggleDynamicColor = viewModel::setDynamicColor,
+                                onSetCompactDensity = viewModel::setCompactDensity,
                                 onOpenCallingCard = { secondaryScreen = SecondaryScreen.CALLING_CARD },
                                 onOpenImport = { importExportTab = "import" },
                                 onOpenExport = { importExportTab = "export" },
                                 onAddMember = viewModel::addMember,
                             )
-                            showDetailFullScreen && selectedContact != null -> ContactDetailScreen(
+                            key.startsWith("detail_") && selectedContact != null -> ContactDetailScreen(
                                 contact = selectedContact,
                                 labels = state.labels,
                                 interactions = state.interactions.filter { it.contactId == selectedContact.id },
@@ -417,6 +453,7 @@ fun KinbookApp(viewModel: KinbookViewModel) {
                                     showEditor = true
                                 },
                                 onToggleStar = { viewModel.toggleStar(selectedContact) },
+                                onToggleLabel = { labelId -> viewModel.toggleLabelOnContact(selectedContact, labelId) },
                                 onTrash = { viewModel.moveToTrash(selectedContact) },
                                 onAddInteraction = { type, summary ->
                                     viewModel.addInteraction(selectedContact.id, type, summary)
@@ -443,6 +480,16 @@ fun KinbookApp(viewModel: KinbookViewModel) {
                                                 onQueryChange = viewModel::setSearchQuery,
                                                 onToggleTheme = { viewModel.toggleDarkMode(isDark) },
                                             )
+                                            if (state.isSyncing) {
+                                                LinearProgressIndicator(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 24.dp)
+                                                        .height(2.dp),
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                )
+                                            }
                                         }
 
                                         when (state.activeTab) {
@@ -455,6 +502,9 @@ fun KinbookApp(viewModel: KinbookViewModel) {
                                                 activeLabel = state.activeLabel,
                                                 selectedContactId = state.selectedContactId,
                                                 showHighlights = state.activeTab == MainDestination.CONTACTS && !isExpanded,
+                                                compactDensity = state.compactDensity,
+                                                isSyncing = state.isSyncing,
+                                                onRefresh = viewModel::refreshContacts,
                                                 onSortChange = viewModel::setSortKey,
                                                 onClearLabelFilter = { viewModel.openLabel(null) },
                                                 onOpenContact = { viewModel.selectContact(it.id) },
@@ -518,6 +568,7 @@ fun KinbookApp(viewModel: KinbookViewModel) {
                                                 showEditor = true
                                             },
                                             onToggleStar = { viewModel.toggleStar(selectedContact) },
+                                            onToggleLabel = { labelId -> viewModel.toggleLabelOnContact(selectedContact, labelId) },
                                             onTrash = { viewModel.moveToTrash(selectedContact) },
                                             onAddInteraction = { type, summary ->
                                                 viewModel.addInteraction(selectedContact.id, type, summary)
@@ -533,6 +584,7 @@ fun KinbookApp(viewModel: KinbookViewModel) {
                                     }
                                 }
                             }
+                        }
                         }
                     }
                 }

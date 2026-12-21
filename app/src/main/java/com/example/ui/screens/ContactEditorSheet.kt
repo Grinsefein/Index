@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -149,8 +150,30 @@ fun ContactEditorSheet(
         }
     }
 
+    var showDiscardDialog by remember { mutableStateOf(false) }
+
+    fun hasChanges(): Boolean =
+        firstName != initial?.firstName.orEmpty() ||
+            lastName != initial?.lastName.orEmpty() ||
+            phoneticFirstName != initial?.phoneticFirstName.orEmpty() ||
+            phoneticLastName != initial?.phoneticLastName.orEmpty() ||
+            nickname != initial?.nickname.orEmpty() ||
+            organization != initial?.organization.orEmpty() ||
+            department != initial?.department.orEmpty() ||
+            jobTitle != initial?.jobTitle.orEmpty() ||
+            birthday != initial?.birthday.orEmpty() ||
+            notes != initial?.notes.orEmpty() ||
+            street != initial?.addresses?.firstOrNull()?.street.orEmpty() ||
+            city != initial?.addresses?.firstOrNull()?.city.orEmpty() ||
+            phones.map { it.value.trim() }.filter { it.isNotEmpty() } != initial?.phones?.map { it.value.trim() }.orEmpty() ||
+            emails.map { it.value.trim() }.filter { it.isNotEmpty() } != initial?.emails?.map { it.value.trim() }.orEmpty()
+
+    fun requestDismiss() {
+        if (hasChanges()) showDiscardDialog = true else onDismiss()
+    }
+
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::requestDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -172,7 +195,7 @@ fun ContactEditorSheet(
                     text = if (initial != null) "Edit contact" else "Create contact",
                     style = MaterialTheme.typography.titleLarge,
                 )
-                IconButton(onClick = onDismiss) {
+                IconButton(onClick = ::requestDismiss) {
                     Icon(Icons.Filled.Close, contentDescription = "Close editor")
                 }
             }
@@ -638,7 +661,7 @@ fun ContactEditorSheet(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onDismiss) {
+                TextButton(onClick = ::requestDismiss) {
                     Text("Cancel")
                 }
                 Spacer(Modifier.width(8.dp))
@@ -716,6 +739,29 @@ fun ContactEditorSheet(
                 }
             }
         }
+    }
+
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            title = { Text("Discard changes?") },
+            text = { Text("You have unsaved edits for this contact. Do you want to discard them?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardDialog = false
+                        onDismiss()
+                    },
+                ) {
+                    Text("Discard", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardDialog = false }) {
+                    Text("Keep editing")
+                }
+            },
+        )
     }
 }
 

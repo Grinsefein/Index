@@ -36,6 +36,9 @@ data class KinbookUiState(
     val dismissedDuplicateKeys: List<String> = emptyList(),
     val duplicateGroups: List<DuplicateGroup> = emptyList(),
     val darkModeOverride: Boolean? = null,
+    val dynamicColor: Boolean = false,
+    val compactDensity: Boolean = false,
+    val isSyncing: Boolean = false,
     val activeTab: MainDestination = MainDestination.CONTACTS,
     val activeLabelId: String? = null,
     val searchQuery: String = "",
@@ -83,6 +86,13 @@ class KinbookViewModel(
     private val filterState = MutableStateFlow(FilterState())
     private val toastFlow = MutableStateFlow<String?>(null)
     private val seededFlow = MutableStateFlow(false)
+    private val syncingFlow = MutableStateFlow(false)
+
+    private val prefsFlow = combine(
+        themePreferences.darkModeOverride,
+        themePreferences.dynamicColorEnabled,
+        themePreferences.compactDensity,
+    ) { dark, dynamic, compact -> Triple(dark, dynamic, compact) }
 
     private val repoFlow = combine(
         repository.members,
@@ -98,11 +108,11 @@ class KinbookViewModel(
 
     val uiState: StateFlow<KinbookUiState> = combine(
         repoFlow,
-        themePreferences.darkModeOverride,
+        prefsFlow,
         filterState,
         toastFlow,
-        seededFlow,
-    ) { snap, darkOverride, filter, toast, seeded ->
+        combine(seededFlow, syncingFlow) { s, sync -> s to sync },
+    ) { snap, prefs, filter, toast, (seeded, syncing) ->
         val dups = DuplicateDetector.findDuplicateGroups(snap.contacts, snap.dismissedKeys)
         val owner = snap.members.firstOrNull { it.id == SeedData.OWNER_ID } ?: snap.members.firstOrNull()
         KinbookUiState(
@@ -115,7 +125,10 @@ class KinbookViewModel(
             reminders = snap.reminders,
             dismissedDuplicateKeys = snap.dismissedKeys,
             duplicateGroups = dups,
-            darkModeOverride = darkOverride,
+            darkModeOverride = prefs.first,
+            dynamicColor = prefs.second,
+            compactDensity = prefs.third,
+            isSyncing = syncing,
             activeTab = filter.tab,
             activeLabelId = filter.activeLabelId,
             searchQuery = filter.searchQuery,
@@ -133,6 +146,17 @@ class KinbookViewModel(
         viewModelScope.launch {
             repository.ensureSeeded()
             seededFlow.value = true
+        }
+    }
+
+    fun refreshContacts() {
+        if (syncingFlow.value) return
+        viewModelScope.launch {
+            syncingFlow.value = true
+            val purged = repository.purgeExpiredTrash()
+            kotlinx.coroutines.delay(550)
+            syncingFlow.value = false
+            showToast(if (purged > 0) "Synced · removed $purged expired trash item${if (purged == 1) "" else "s"}." else "Contacts up to date.")
         }
     }
 
@@ -173,6 +197,47 @@ class KinbookViewModel(
     fun toggleDarkMode(currentlyDark: Boolean) {
         viewModelScope.launch {
             themePreferences.setDarkMode(!currentlyDark)
+        }
+    }
+
+    fun setDynamicColor(enabled: Boolean) {
+        viewModelScope.launch {
+            themePreferences.setDynamicColor(enabled)
+        }
+    }
+
+    fun setCompactDensity(compact: Boolean) {
+        viewModelScope.launch {
+            themePreferences.setCompactDensity(compact)
+        }
+    }
+
+    fun toggleLabelOnContact(contact: Contact, labelId: String) {
+        viewModelScope.launch {
+            val nextLabels = if (labelId in contact.labelIds) {
+                contact.labelIds.filterNot { it == labelId }
+            } else {
+                (contact.labelIds + labelId).distinct()
+            }
+            repository.saveContact(contact.copy(labelIds = nextLabels))
+            val labelName = uiState.value.labels.firstOrNull { it.id == labelId }?.name ?: "Label"
+            showToast(if (labelId in contact.labelIds) "Removed $labelName." else "Added $labelName.")
+        }
+    }
+
+    fun bulkRestoreFromTrash(ids: List<String>) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            ids.forEach { repository.restoreFromTrash(it) }
+            showToast("Restored ${ids.size} contact${if (ids.size == 1) "" else "s"}.")
+        }
+    }
+
+    fun bulkPermanentDelete(ids: List<String>) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            ids.forEach { repository.permanentDelete(it) }
+            showToast("Permanently deleted ${ids.size} contact${if (ids.size == 1) "" else "s"}.")
         }
     }
 

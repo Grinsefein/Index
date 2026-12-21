@@ -88,7 +88,12 @@ fun AvatarView(
     }
 
     val bundledRes = resolveBundledDrawable(photoUrl)
-    val bgColor = parseHexColor(colorHex, MaterialTheme.colorScheme.primary)
+    val fallbackPalette = listOf(
+        "#0B57D0", "#0F766E", "#146C2E", "#B06000", "#6D28D9", "#BE185D", "#0369A1", "#374151",
+    )
+    val deterministicHex = fallbackPalette[kotlin.math.abs(name.hashCode()) % fallbackPalette.size]
+    val resolvedHex = colorHex.ifBlank { deterministicHex }
+    val bgColor = parseHexColor(resolvedHex, MaterialTheme.colorScheme.primary)
 
     Box(
         modifier = modifier

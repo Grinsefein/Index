@@ -1,5 +1,12 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +33,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Star
@@ -37,6 +45,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,6 +53,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -65,13 +75,16 @@ import com.example.data.model.Contact
 import com.example.data.model.ContactLabel
 import com.example.data.model.SortKey
 import com.example.domain.FormatUtils
+import com.example.domain.VCardCsvCodec
 import com.example.ui.components.AvatarShape
 import com.example.ui.components.ContactAvatar
 import com.example.ui.components.SegmentPosition
 import com.example.ui.components.SwipeContactRow
+import com.example.ui.theme.MotionTokens
 import com.example.ui.util.ActionIntents
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ContactDirectoryScreen(
     title: String,
@@ -82,6 +95,9 @@ fun ContactDirectoryScreen(
     activeLabel: ContactLabel?,
     selectedContactId: String?,
     showHighlights: Boolean,
+    compactDensity: Boolean = false,
+    isSyncing: Boolean = false,
+    onRefresh: () -> Unit = {},
     onSortChange: (SortKey) -> Unit,
     onClearLabelFilter: () -> Unit,
     onOpenContact: (Contact) -> Unit,
@@ -100,6 +116,7 @@ fun ContactDirectoryScreen(
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showLabelMenu by remember { mutableStateOf(false) }
+    var showExportMenu by remember { mutableStateOf(false) }
 
     val sorted by remember(contacts, sortKey) {
         derivedStateOf {
@@ -335,14 +352,21 @@ fun ContactDirectoryScreen(
             }
         }
 
-        // Bulk selection bar
-        if (selectionMode) {
+        // Animated Contextual Action Bar (Multi-select)
+        AnimatedVisibility(
+            visible = selectionMode,
+            enter = expandVertically(tween(MotionTokens.LIST_ITEM_MS, easing = MotionTokens.EmphasizedDecelerate)) +
+                fadeIn(tween(MotionTokens.MICRO_MS)),
+            exit = shrinkVertically(tween(MotionTokens.PANEL_EXIT_MS, easing = MotionTokens.EmphasizedAccelerate)) +
+                fadeOut(tween(MotionTokens.MICRO_MS)),
+        ) {
             Surface(
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 shape = RoundedCornerShape(20.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .testTag("contextual_action_bar"),
             ) {
                 Row(
                     modifier = Modifier
@@ -402,6 +426,47 @@ fun ContactDirectoryScreen(
                                         )
                                     }
                                 }
+                            }
+                        }
+                        Box {
+                            IconButton(
+                                onClick = { showExportMenu = true },
+                                modifier = Modifier.testTag("bulk_export_btn"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Download,
+                                    contentDescription = "Export selected",
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showExportMenu,
+                                onDismissRequest = { showExportMenu = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Export as vCard (.vcf)") },
+                                    onClick = {
+                                        val chosen = sorted.filter { it.id in selectedIds }
+                                        val vcf = VCardCsvCodec.exportContactsToVCard(chosen, labels.associateBy { it.id })
+                                        if (!ActionIntents.shareTextFile(context, "kinbook-selected.vcf", vcf, "text/vcard")) {
+                                            onNotify("Could not open share sheet.")
+                                        }
+                                        showExportMenu = false
+                                        selectedIds = emptySet()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Export as CSV (.csv)") },
+                                    onClick = {
+                                        val chosen = sorted.filter { it.id in selectedIds }
+                                        val csv = VCardCsvCodec.exportContactsToCsv(chosen)
+                                        if (!ActionIntents.shareTextFile(context, "kinbook-selected.csv", csv, "text/csv")) {
+                                            onNotify("Could not open share sheet.")
+                                        }
+                                        showExportMenu = false
+                                        selectedIds = emptySet()
+                                    },
+                                )
                             }
                         }
                         IconButton(onClick = {
@@ -479,17 +544,22 @@ fun ContactDirectoryScreen(
                 }
             }
         } else {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = if (showScrubber) 34.dp else 16.dp,
-                        top = 4.dp,
-                        bottom = 104.dp,
-                    ),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
+            PullToRefreshBox(
+                isRefreshing = isSyncing,
+                onRefresh = onRefresh,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = if (showScrubber) 34.dp else 16.dp,
+                            top = 4.dp,
+                            bottom = 104.dp,
+                        ),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
                     // Upcoming birthday highlight banner
                     soonBirthday?.let { (bdayContact, days) ->
                         item(key = "birthday_banner") {
@@ -645,15 +715,21 @@ fun ContactDirectoryScreen(
                         }
                     }
 
-                    // Alphabetical grouped segmented sections
+                    // Alphabetical grouped segmented sections with sticky headers
                     grouped.forEach { (letter, groupContacts) ->
-                        item(key = "header_$letter") {
-                            Text(
-                                text = letter,
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 6.dp),
-                            )
+                        stickyHeader(key = "header_$letter") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.colorScheme.background.copy(alpha = 0.94f))
+                                    .padding(start = 12.dp, top = 10.dp, bottom = 5.dp),
+                            ) {
+                                Text(
+                                    text = letter,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
                         }
                         items(
                             count = groupContacts.size,
@@ -666,13 +742,14 @@ fun ContactDirectoryScreen(
                                 idx == groupContacts.lastIndex -> SegmentPosition.LAST
                                 else -> SegmentPosition.MIDDLE
                             }
-                            Column {
+                            Column(modifier = Modifier.animateItem()) {
                                 SwipeContactRow(
                                     contact = contact,
                                     labels = labels,
                                     selected = contact.id in selectedIds,
                                     active = contact.id == selectedContactId,
                                     selectionMode = selectionMode,
+                                    compact = compactDensity,
                                     position = position,
                                     onSelectToggle = {
                                         selectedIds = if (contact.id in selectedIds) {
@@ -686,7 +763,7 @@ fun ContactDirectoryScreen(
                                     onNotify = onNotify,
                                 )
                                 if (idx < groupContacts.lastIndex) {
-                                    Spacer(Modifier.height(2.dp))
+                                    Spacer(Modifier.height(if (compactDensity) 1.dp else 2.dp))
                                 }
                             }
                         }
@@ -723,6 +800,7 @@ fun ContactDirectoryScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }

@@ -28,7 +28,15 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
@@ -39,12 +47,15 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Message
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.StickyNote2
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -57,17 +68,22 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -87,6 +103,7 @@ import com.example.ui.theme.AccentGreen
 import com.example.ui.util.ActionIntents
 import java.time.LocalDate
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ContactDetailScreen(
     contact: Contact,
@@ -97,6 +114,7 @@ fun ContactDetailScreen(
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onToggleStar: () -> Unit,
+    onToggleLabel: (String) -> Unit = {},
     onTrash: () -> Unit,
     onAddInteraction: (InteractionType, String) -> Unit,
     onDeleteInteraction: (String) -> Unit,
@@ -110,7 +128,11 @@ fun ContactDetailScreen(
     }
 
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     var confirmTrash by remember { mutableStateOf(false) }
+    var showAvatarZoom by remember { mutableStateOf(false) }
+    var showLabelPicker by remember { mutableStateOf(false) }
+    var lastCopiedKey by remember { mutableStateOf<String?>(null) }
     var interactionType by remember { mutableStateOf(InteractionType.CALL) }
     var interactionSummary by remember { mutableStateOf("") }
     var showReminderForm by remember { mutableStateOf(false) }
@@ -118,6 +140,19 @@ fun ContactDetailScreen(
     var reminderDate by remember { mutableStateOf(FormatUtils.todayYMD()) }
     var reminderRecurrence by remember { mutableStateOf(ReminderRecurrence.NONE) }
     var showRecurrenceMenu by remember { mutableStateOf(false) }
+
+    LaunchedEffect(lastCopiedKey) {
+        if (lastCopiedKey != null) {
+            delay(1500)
+            lastCopiedKey = null
+        }
+    }
+
+    fun copyValue(key: String, label: String, value: String) {
+        clipboardManager.setText(AnnotatedString(value))
+        lastCopiedKey = key
+        onNotify("$label copied to clipboard.")
+    }
 
     val primaryPhone = contact.phones.firstOrNull()?.value.orEmpty()
     val primaryEmail = contact.emails.firstOrNull()?.value.orEmpty()
@@ -263,6 +298,10 @@ fun ContactDetailScreen(
                         contact = contact,
                         size = 128.dp,
                         avatarShape = AvatarShape.SQUIRCLE,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(40.dp))
+                            .clickable { showAvatarZoom = true }
+                            .testTag("detail_hero_avatar"),
                     )
                     Spacer(Modifier.height(18.dp))
                     Text(
@@ -302,36 +341,62 @@ fun ContactDetailScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (contactLabels.isNotEmpty()) {
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            contactLabels.forEach { label ->
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainer,
-                                    shape = CircleShape,
+                    Spacer(Modifier.height(10.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        contactLabels.forEach { label ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                shape = CircleShape,
+                                modifier = Modifier.clickable { showLabelPicker = true },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        if (label.isShared) {
-                                            Icon(
-                                                Icons.Filled.People,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(12.dp),
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        Text(
-                                            text = label.name,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    if (label.isShared) {
+                                        Icon(
+                                            Icons.Filled.People,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(12.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
+                                    Text(
+                                        text = label.name,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                        if (labels.isNotEmpty()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .clickable { showLabelPicker = true }
+                                    .testTag("detail_manage_labels_chip"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Add,
+                                        contentDescription = "Add or remove labels",
+                                        modifier = Modifier.size(12.dp),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Text(
+                                        text = "Labels",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
                                 }
                             }
                         }
@@ -339,13 +404,13 @@ fun ContactDetailScreen(
                 }
             }
 
-            // 4-Tile Expressive Action Bar
+            // 5-Tile Expressive Action Bar
             item(key = "quick_actions") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .widthIn(max = 420.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        .widthIn(max = 520.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     QuickActionTile(
                         label = "Call",
@@ -385,6 +450,19 @@ fun ContactDetailScreen(
                             }
                         },
                         modifier = Modifier.weight(1f).testTag("action_email"),
+                    )
+                    QuickActionTile(
+                        label = "Video",
+                        icon = Icons.Filled.Videocam,
+                        enabled = primaryPhone.isNotEmpty(),
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        onClick = {
+                            if (!ActionIntents.videoCall(context, primaryPhone)) {
+                                onNotify("Video dialer unavailable on this device.")
+                            }
+                        },
+                        modifier = Modifier.weight(1f).testTag("action_video"),
                     )
                     QuickActionTile(
                         label = "Remind",
@@ -428,6 +506,9 @@ fun ContactDetailScreen(
                                 Text(phone.value, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
                                 Text(phone.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                            IconButton(onClick = { copyValue("phone_${phone.id}", "Phone", phone.value) }) {
+                                CopyCheckIcon(isCopied = lastCopiedKey == "phone_${phone.id}", label = "Copy phone number")
+                            }
                             IconButton(onClick = { ActionIntents.sms(context, phone.value) }) {
                                 Icon(
                                     Icons.Outlined.Message,
@@ -444,7 +525,7 @@ fun ContactDetailScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable { ActionIntents.email(context, email.value) }
-                                .padding(vertical = 6.dp),
+                                .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
@@ -458,6 +539,9 @@ fun ContactDetailScreen(
                                 Text(email.value, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
                                 Text(email.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                            IconButton(onClick = { copyValue("email_${email.id}", "Email", email.value) }) {
+                                CopyCheckIcon(isCopied = lastCopiedKey == "email_${email.id}", label = "Copy email address")
+                            }
                         }
                     }
                     contact.addresses.forEach { addr ->
@@ -465,19 +549,30 @@ fun ContactDetailScreen(
                             .filter { it.isNotBlank() }
                             .joinToString(", ")
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.Top,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    if (!ActionIntents.openMap(context, formatted)) {
+                                        onNotify("Maps app unavailable on this device.")
+                                    }
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
                                 Icons.Filled.LocationOn,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp),
                             )
                             Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(formatted, style = MaterialTheme.typography.bodyMedium)
-                                Text(addr.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${addr.label} · Tap for map", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            IconButton(onClick = { copyValue("addr_${addr.id}", "Address", formatted) }) {
+                                CopyCheckIcon(isCopied = lastCopiedKey == "addr_${addr.id}", label = "Copy address")
                             }
                         }
                     }
@@ -885,6 +980,88 @@ fun ContactDetailScreen(
                 }
             }
         }
+    }
+
+    if (showAvatarZoom) {
+        Dialog(onDismissRequest = { showAvatarZoom = false }) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(32.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    ContactAvatar(
+                        contact = contact,
+                        size = 240.dp,
+                        avatarShape = AvatarShape.SQUIRCLE,
+                    )
+                    Text(
+                        text = FormatUtils.getDisplayName(contact),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    TextButton(onClick = { showAvatarZoom = false }) {
+                        Text("Close")
+                    }
+                }
+            }
+        }
+    }
+
+    if (showLabelPicker) {
+        AlertDialog(
+            onDismissRequest = { showLabelPicker = false },
+            title = { Text("Manage labels") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    labels.forEach { label ->
+                        val assigned = label.id in contact.labelIds
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onToggleLabel(label.id) }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = assigned,
+                                onCheckedChange = { onToggleLabel(label.id) },
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (label.isShared) "${label.name} (Shared)" else label.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLabelPicker = false }) {
+                    Text("Done")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun CopyCheckIcon(isCopied: Boolean, label: String) {
+    AnimatedContent(
+        targetState = isCopied,
+        transitionSpec = { (fadeIn() + scaleIn(initialScale = 0.7f)) togetherWith fadeOut() },
+        label = "copy_check",
+    ) { copied ->
+        Icon(
+            imageVector = if (copied) Icons.Filled.Check else Icons.Filled.ContentCopy,
+            contentDescription = if (copied) "Copied" else label,
+            tint = if (copied) AccentGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 

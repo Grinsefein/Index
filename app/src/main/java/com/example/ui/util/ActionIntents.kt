@@ -108,4 +108,26 @@ object ActionIntents {
         context.startActivity(intent)
         true
     }.getOrDefault(false)
+
+    fun openMap(context: Context, addressQuery: String): Boolean = runCatching {
+        val cleaned = addressQuery.trim()
+        if (cleaned.isEmpty()) return false
+        val uri = Uri.parse("geo:0,0?q=${Uri.encode(cleaned)}")
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        true
+    }.getOrDefault(false)
+
+    fun videoCall(context: Context, phone: String): Boolean = runCatching {
+        val cleaned = phone.filter { it.isDigit() || it in "+*#,;" }
+        if (cleaned.isEmpty()) return false
+        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleaned")).apply {
+            putExtra("android.telecom.extra.START_CALL_WITH_VIDEO_STATE", 3)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        true
+    }.getOrDefault(false)
 }

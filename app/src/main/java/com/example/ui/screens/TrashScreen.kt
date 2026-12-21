@@ -21,8 +21,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,9 +53,13 @@ fun TrashScreen(
     onRestore: (String) -> Unit,
     onPermanentDelete: (String) -> Unit,
     onEmptyTrash: () -> Unit,
+    onBulkRestore: (List<String>) -> Unit = { ids -> ids.forEach(onRestore) },
+    onBulkPermanentDelete: (List<String>) -> Unit = { ids -> ids.forEach(onPermanentDelete) },
 ) {
     BackHandler(onBack = onBack)
     var confirmEmpty by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf(setOf<String>()) }
+    var pendingDeleteIds by remember { mutableStateOf<List<String>?>(null) }
 
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Row(
@@ -140,6 +147,46 @@ fun TrashScreen(
                 }
             }
 
+            if (selectedIds.isNotEmpty()) {
+                item(key = "trash_bulk_bar") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                "${selectedIds.size} selected",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        onBulkRestore(selectedIds.toList())
+                                        selectedIds = emptySet()
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                ) {
+                                    Text("Recover", style = MaterialTheme.typography.labelMedium)
+                                }
+                                TextButton(
+                                    onClick = { pendingDeleteIds = selectedIds.toList() },
+                                ) {
+                                    Text("Delete forever", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             if (contacts.isEmpty()) {
                 item {
                     Column(
@@ -167,13 +214,24 @@ fun TrashScreen(
                 }
             } else {
                 items(contacts, key = { it.id }) { c ->
+                    val isSelected = c.id in selectedIds
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
                         shape = RoundedCornerShape(22.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                selectedIds = if (isSelected) selectedIds - c.id else selectedIds + c.id
+                            },
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = isSelected,
+                                    onCheckedChange = { checked ->
+                                        selectedIds = if (checked) selectedIds + c.id else selectedIds - c.id
+                                    },
+                                )
                                 ContactAvatar(contact = c, size = 44.dp)
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -196,11 +254,11 @@ fun TrashScreen(
                                 ) {
                                     Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Restore", style = MaterialTheme.typography.labelMedium)
+                                    Text("Recover", style = MaterialTheme.typography.labelMedium)
                                 }
                                 Spacer(Modifier.width(8.dp))
-                                TextButton(onClick = { onPermanentDelete(c.id) }) {
-                                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                                TextButton(onClick = { pendingDeleteIds = listOf(c.id) }) {
+                                    Text("Delete forever", color = MaterialTheme.colorScheme.error)
                                 }
                             }
                         }
@@ -208,5 +266,41 @@ fun TrashScreen(
                 }
             }
         }
+    }
+
+    pendingDeleteIds?.let { ids ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteIds = null },
+            title = { Text("Delete forever?") },
+            text = {
+                Text(
+                    if (ids.size == 1) {
+                        "This contact and its reminders/history will be permanently removed. This action cannot be undone."
+                    } else {
+                        "Permanently delete ${ids.size} selected contacts? This action cannot be undone."
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (ids.size == 1) {
+                            onPermanentDelete(ids.first())
+                        } else {
+                            onBulkPermanentDelete(ids)
+                        }
+                        selectedIds = selectedIds - ids.toSet()
+                        pendingDeleteIds = null
+                    },
+                ) {
+                    Text("Delete forever", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteIds = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }
