@@ -1,0 +1,363 @@
+package com.example.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.data.model.Contact
+import com.example.data.model.ContactLabel
+import com.example.data.model.DuplicateGroup
+import com.example.data.model.Interaction
+import com.example.data.model.InteractionType
+import com.example.data.model.MainDestination
+import com.example.data.model.Reminder
+import com.example.data.model.ReminderRecurrence
+import com.example.data.model.SortKey
+import com.example.data.model.WorkspaceMember
+import com.example.data.preferences.ThemePreferences
+import com.example.data.repository.KinbookRepository
+import com.example.data.seed.SeedData
+import com.example.domain.DuplicateDetector
+import com.example.domain.FormatUtils
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class KinbookUiState(
+    val isLoading: Boolean = true,
+    val currentUser: WorkspaceMember? = null,
+    val members: List<WorkspaceMember> = emptyList(),
+    val contacts: List<Contact> = emptyList(),
+    val labels: List<ContactLabel> = emptyList(),
+    val interactions: List<Interaction> = emptyList(),
+    val reminders: List<Reminder> = emptyList(),
+    val dismissedDuplicateKeys: List<String> = emptyList(),
+    val duplicateGroups: List<DuplicateGroup> = emptyList(),
+    val darkModeOverride: Boolean? = null,
+    val activeTab: MainDestination = MainDestination.CONTACTS,
+    val activeLabelId: String? = null,
+    val searchQuery: String = "",
+    val sortKey: SortKey = SortKey.FIRST_NAME,
+    val selectedContactId: String? = null,
+    val toastMessage: String? = null,
+) {
+    val activeContacts: List<Contact>
+        get() = contacts.filter { it.trashedAt == null && !it.isOtherContact && !it.isSelfProfile }
+    val otherContacts: List<Contact>
+        get() = contacts.filter { it.trashedAt == null && it.isOtherContact && !it.isSelfProfile }
+    val selfProfile: Contact?
+        get() = contacts.firstOrNull { it.isSelfProfile && it.trashedAt == null }
+    val trashedContacts: List<Contact>
+        get() = contacts.filter { it.trashedAt != null }
+    val favoriteContacts: List<Contact>
+        get() = activeContacts.filter { it.starred }
+    val activeLabel: ContactLabel? get() = labels.firstOrNull { it.id == activeLabelId }
+    val pendingReminderCount: Int get() = reminders.count { !it.completed }
+    val sharedLabelCount: Int get() = labels.count { it.isShared }
+}
+
+private data class FilterState(
+    val tab: MainDestination = MainDestination.CONTACTS,
+    val activeLabelId: String? = null,
+    val searchQuery: String = "",
+    val sortKey: SortKey = SortKey.FIRST_NAME,
+    val selectedContactId: String? = null,
+)
+
+private data class RepoSnapshot(
+    val members: List<WorkspaceMember>,
+    val contacts: List<Contact>,
+    val labels: List<ContactLabel>,
+    val interactions: List<Interaction>,
+    val reminders: List<Reminder>,
+    val dismissedKeys: List<String>,
+)
+
+class KinbookViewModel(
+    private val repository: KinbookRepository,
+    private val themePreferences: ThemePreferences,
+) : ViewModel() {
+
+    private val filterState = MutableStateFlow(FilterState())
+    private val toastFlow = MutableStateFlow<String?>(null)
+    private val seededFlow = MutableStateFlow(false)
+
+    private val repoFlow = combine(
+        repository.members,
+        repository.contacts,
+        repository.labels,
+        repository.interactions,
+        repository.reminders,
+    ) { members, contacts, labels, interactions, reminders ->
+        RepoSnapshot(members, contacts, labels, interactions, reminders, emptyList())
+    }.combine(repository.dismissedDuplicateKeys) { snap, dismissed ->
+        snap.copy(dismissedKeys = dismissed)
+    }
+
+    val uiState: StateFlow<KinbookUiState> = combine(
+        repoFlow,
+        themePreferences.darkModeOverride,
+        filterState,
+        toastFlow,
+        seededFlow,
+    ) { snap, darkOverride, filter, toast, seeded ->
+        val dups = DuplicateDetector.findDuplicateGroups(snap.contacts, snap.dismissedKeys)
+        val owner = snap.members.firstOrNull { it.id == SeedData.OWNER_ID } ?: snap.members.firstOrNull()
+        KinbookUiState(
+            isLoading = !seeded && snap.contacts.isEmpty(),
+            currentUser = owner,
+            members = snap.members,
+            contacts = snap.contacts,
+            labels = snap.labels,
+            interactions = snap.interactions,
+            reminders = snap.reminders,
+            dismissedDuplicateKeys = snap.dismissedKeys,
+            duplicateGroups = dups,
+            darkModeOverride = darkOverride,
+            activeTab = filter.tab,
+            activeLabelId = filter.activeLabelId,
+            searchQuery = filter.searchQuery,
+            sortKey = filter.sortKey,
+            selectedContactId = filter.selectedContactId,
+            toastMessage = toast,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = KinbookUiState(isLoading = true),
+    )
+
+    init {
+        viewModelScope.launch {
+            repository.ensureSeeded()
+            seededFlow.value = true
+        }
+    }
+
+    fun showToast(message: String) {
+        toastFlow.value = message
+    }
+
+    fun clearToast() {
+        toastFlow.value = null
+    }
+
+    fun setActiveTab(tab: MainDestination) {
+        filterState.value = filterState.value.copy(
+            tab = tab,
+            activeLabelId = if (tab != MainDestination.CONTACTS) null else filterState.value.activeLabelId,
+        )
+    }
+
+    fun openLabel(labelId: String?) {
+        filterState.value = filterState.value.copy(
+            tab = MainDestination.CONTACTS,
+            activeLabelId = labelId,
+        )
+    }
+
+    fun setSearchQuery(query: String) {
+        filterState.value = filterState.value.copy(searchQuery = query)
+    }
+
+    fun setSortKey(key: SortKey) {
+        filterState.value = filterState.value.copy(sortKey = key)
+    }
+
+    fun selectContact(id: String?) {
+        filterState.value = filterState.value.copy(selectedContactId = id)
+    }
+
+    fun toggleDarkMode(currentlyDark: Boolean) {
+        viewModelScope.launch {
+            themePreferences.setDarkMode(!currentlyDark)
+        }
+    }
+
+    fun saveContact(contact: Contact) {
+        viewModelScope.launch {
+            repository.saveContact(contact)
+            val isNew = uiState.value.contacts.none { it.id == contact.id }
+            val msg = when {
+                contact.isSelfProfile -> "Calling card updated."
+                isNew -> "Contact created."
+                else -> "Contact updated."
+            }
+            showToast(msg)
+        }
+    }
+
+    fun promoteOtherContact(contactId: String) {
+        viewModelScope.launch {
+            repository.promoteOtherContact(contactId)
+            showToast("Added to your contacts.")
+        }
+    }
+
+    fun toggleStar(contact: Contact) {
+        viewModelScope.launch {
+            repository.toggleStar(contact)
+            showToast(if (!contact.starred) "Added to Favorites." else "Removed from Favorites.")
+        }
+    }
+
+    fun moveToTrash(contact: Contact) {
+        viewModelScope.launch {
+            repository.moveToTrash(contact)
+            if (filterState.value.selectedContactId == contact.id) {
+                filterState.value = filterState.value.copy(selectedContactId = null)
+            }
+            showToast("Moved ${FormatUtils.getDisplayName(contact)} to Trash.")
+        }
+    }
+
+    fun restoreFromTrash(contactId: String) {
+        viewModelScope.launch {
+            repository.restoreFromTrash(contactId)
+            showToast("Contact restored.")
+        }
+    }
+
+    fun permanentDelete(contactId: String) {
+        viewModelScope.launch {
+            repository.permanentDelete(contactId)
+            showToast("Contact permanently deleted.")
+        }
+    }
+
+    fun emptyTrash() {
+        viewModelScope.launch {
+            val ids = uiState.value.trashedContacts.map { it.id }
+            repository.emptyTrash(ids)
+            showToast("Trash emptied.")
+        }
+    }
+
+    fun bulkAction(ids: List<String>, action: String, labelId: String? = null) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            when (action) {
+                "star" -> {
+                    repository.bulkStar(ids)
+                    showToast("Starred ${ids.size} contact${if (ids.size == 1) "" else "s"}.")
+                }
+                "trash" -> {
+                    repository.bulkTrash(ids)
+                    showToast("Moved ${ids.size} contact${if (ids.size == 1) "" else "s"} to Trash.")
+                }
+                "addLabel" -> if (labelId != null) {
+                    repository.bulkAddLabel(ids, labelId)
+                    showToast("Updated labels for ${ids.size} contact${if (ids.size == 1) "" else "s"}.")
+                }
+            }
+        }
+    }
+
+    fun mergeDuplicates(primaryId: String, duplicateIds: List<String>, merged: Contact) {
+        viewModelScope.launch {
+            repository.mergeContacts(primaryId, duplicateIds, merged)
+            showToast("Merged duplicate contacts.")
+        }
+    }
+
+    fun dismissDuplicateGroup(key: String) {
+        viewModelScope.launch {
+            repository.dismissDuplicateGroup(key)
+            showToast("Suggestion dismissed.")
+        }
+    }
+
+    fun importContacts(items: List<Contact>, targetLabelId: String?) {
+        viewModelScope.launch {
+            repository.importContacts(items, targetLabelId)
+            showToast("Imported ${items.size} contact${if (items.size == 1) "" else "s"}.")
+        }
+    }
+
+    fun addInteraction(contactId: String, type: InteractionType, summary: String) {
+        val author = uiState.value.currentUser?.name ?: "You"
+        viewModelScope.launch {
+            repository.addInteraction(contactId, author, type, summary)
+            showToast("Activity logged.")
+        }
+    }
+
+    fun deleteInteraction(id: String) {
+        viewModelScope.launch {
+            repository.deleteInteraction(id)
+            showToast("Entry removed.")
+        }
+    }
+
+    fun addReminder(contactId: String, title: String, dueDate: String, recurrence: ReminderRecurrence) {
+        viewModelScope.launch {
+            repository.addReminder(contactId, title, dueDate, recurrence)
+            showToast("Follow-up scheduled.")
+        }
+    }
+
+    fun toggleReminder(reminder: Reminder) {
+        viewModelScope.launch {
+            repository.toggleReminder(reminder)
+            if (!reminder.completed && reminder.recurrence != ReminderRecurrence.NONE) {
+                showToast("Completed! Next ${reminder.recurrence.displayName.lowercase()} check-in scheduled.")
+            }
+        }
+    }
+
+    fun snoozeReminder(reminder: Reminder, newDate: String) {
+        viewModelScope.launch {
+            repository.snoozeReminder(reminder, newDate)
+            showToast("Snoozed to ${FormatUtils.formatShortDate(newDate)}.")
+        }
+    }
+
+    fun deleteReminder(id: String) {
+        viewModelScope.launch {
+            repository.deleteReminder(id)
+            showToast("Reminder deleted.")
+        }
+    }
+
+    fun createLabel(name: String, color: String, isShared: Boolean, memberIds: List<String>) {
+        viewModelScope.launch {
+            repository.createLabel(name, color, isShared, memberIds)
+            showToast("Label \"$name\" created.")
+        }
+    }
+
+    fun updateLabel(label: ContactLabel) {
+        viewModelScope.launch {
+            repository.updateLabel(label)
+        }
+    }
+
+    fun deleteLabel(labelId: String) {
+        val all = uiState.value.contacts
+        viewModelScope.launch {
+            repository.deleteLabel(labelId, all)
+            if (filterState.value.activeLabelId == labelId) {
+                filterState.value = filterState.value.copy(activeLabelId = null)
+            }
+            showToast("Label deleted.")
+        }
+    }
+
+    fun addMember(name: String, email: String) {
+        viewModelScope.launch {
+            repository.addMember(name, email)
+            showToast("Added member $name.")
+        }
+    }
+
+    class Factory(
+        private val repository: KinbookRepository,
+        private val themePreferences: ThemePreferences,
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T =
+            KinbookViewModel(repository, themePreferences) as T
+    }
+}
