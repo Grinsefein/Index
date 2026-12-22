@@ -16,6 +16,10 @@ import com.example.data.model.WorkspaceMember
 import com.example.data.preferences.ThemePreferences
 import com.example.data.repository.KinbookRepository
 import com.example.data.seed.SeedData
+import com.example.data.sync.CardDavSyncClient
+import com.example.data.sync.SelfHostedSyncConfig
+import com.example.data.sync.SyncMode
+import com.example.data.sync.SyncResult
 import com.example.domain.DuplicateDetector
 import com.example.domain.FormatUtils
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +42,7 @@ data class KinbookUiState(
     val darkModeOverride: Boolean? = null,
     val dynamicColor: Boolean = false,
     val compactDensity: Boolean = false,
+    val syncConfig: SelfHostedSyncConfig = SelfHostedSyncConfig(),
     val isSyncing: Boolean = false,
     val activeTab: MainDestination = MainDestination.CONTACTS,
     val activeLabelId: String? = null,
@@ -78,6 +83,13 @@ private data class RepoSnapshot(
     val dismissedKeys: List<String>,
 )
 
+private data class PrefsSnapshot(
+    val darkModeOverride: Boolean?,
+    val dynamicColor: Boolean,
+    val compactDensity: Boolean,
+    val syncConfig: SelfHostedSyncConfig,
+)
+
 class KinbookViewModel(
     private val repository: KinbookRepository,
     private val themePreferences: ThemePreferences,
@@ -92,7 +104,10 @@ class KinbookViewModel(
         themePreferences.darkModeOverride,
         themePreferences.dynamicColorEnabled,
         themePreferences.compactDensity,
-    ) { dark, dynamic, compact -> Triple(dark, dynamic, compact) }
+        themePreferences.syncConfig,
+    ) { dark, dynamic, compact, syncCfg ->
+        PrefsSnapshot(dark, dynamic, compact, syncCfg)
+    }
 
     private val repoFlow = combine(
         repository.members,
@@ -125,9 +140,10 @@ class KinbookViewModel(
             reminders = snap.reminders,
             dismissedDuplicateKeys = snap.dismissedKeys,
             duplicateGroups = dups,
-            darkModeOverride = prefs.first,
-            dynamicColor = prefs.second,
-            compactDensity = prefs.third,
+            darkModeOverride = prefs.darkModeOverride,
+            dynamicColor = prefs.dynamicColor,
+            compactDensity = prefs.compactDensity,
+            syncConfig = prefs.syncConfig,
             isSyncing = syncing,
             activeTab = filter.tab,
             activeLabelId = filter.activeLabelId,
@@ -150,13 +166,97 @@ class KinbookViewModel(
     }
 
     fun refreshContacts() {
+        val cfg = uiState.value.syncConfig
+        if (cfg.isConfigured) {
+            syncNow(showToast = true)
+            return
+        }
         if (syncingFlow.value) return
         viewModelScope.launch {
             syncingFlow.value = true
             val purged = repository.purgeExpiredTrash()
-            kotlinx.coroutines.delay(550)
             syncingFlow.value = false
-            showToast(if (purged > 0) "Synced · removed $purged expired trash item${if (purged == 1) "" else "s"}." else "Contacts up to date.")
+            showToast(
+                if (purged > 0) "Cleaned $purged expired trash item${if (purged == 1) "" else "s"}."
+                else "Local contacts up to date.",
+            )
+        }
+    }
+
+    fun saveSyncConfigAndSync(mode: SyncMode, url: String, username: String, secret: String) {
+        viewModelScope.launch {
+            if (mode == SyncMode.LOCAL_ONLY) {
+                themePreferences.saveSyncConfig(SyncMode.LOCAL_ONLY, "", "", "")
+                showToast("Switched to local-only mode.")
+                return@launch
+            }
+            themePreferences.saveSyncConfig(mode, url, username, secret)
+            val cfg = SelfHostedSyncConfig(
+                mode = mode,
+                serverUrl = url.trim(),
+                username = username.trim(),
+                secret = secret,
+            )
+            runSyncInternal(cfg, showToast = true)
+        }
+    }
+
+    fun syncNow(showToast: Boolean = true) {
+        val cfg = uiState.value.syncConfig
+        if (!cfg.isConfigured) {
+            if (showToast) showToast("Configure a self-hosted server in Settings first.")
+            return
+        }
+        viewModelScope.launch {
+            runSyncInternal(cfg, showToast = showToast)
+        }
+    }
+
+    fun disconnectSync() {
+        viewModelScope.launch {
+            themePreferences.clearSyncConfig()
+            showToast("Disconnected self-hosted sync.")
+        }
+    }
+
+    private suspend fun runSyncInternal(config: SelfHostedSyncConfig, showToast: Boolean) {
+        if (syncingFlow.value) return
+        syncingFlow.value = true
+        val purged = repository.purgeExpiredTrash()
+        val localContacts = repository.getAllContactsModel()
+        val labelsById = uiState.value.labels.associateBy { it.id }
+
+        val result = CardDavSyncClient.sync(
+            config = config,
+            localContacts = localContacts,
+            labelsById = labelsById,
+            onApplyRemote = repository::applyRemoteContacts,
+        )
+        syncingFlow.value = false
+
+        when (result) {
+            is SyncResult.Success -> {
+                val summary = "${result.pulled} pulled · ${result.pushed} pushed · ${result.unchanged} unchanged"
+                themePreferences.updateSyncStatus(
+                    lastSyncAt = result.timestampIso,
+                    summary = summary,
+                    error = "",
+                )
+                if (showToast) {
+                    val trashNote = if (purged > 0) " · $purged purged" else ""
+                    showToast("Synced ($summary)$trashNote")
+                }
+            }
+            is SyncResult.Error -> {
+                themePreferences.updateSyncStatus(
+                    lastSyncAt = "",
+                    summary = "",
+                    error = result.message,
+                )
+                if (showToast) {
+                    showToast("Sync error: ${result.message}")
+                }
+            }
         }
     }
 
@@ -243,14 +343,23 @@ class KinbookViewModel(
 
     fun saveContact(contact: Contact) {
         viewModelScope.launch {
-            repository.saveContact(contact)
             val isNew = uiState.value.contacts.none { it.id == contact.id }
+            val saved = repository.saveContact(contact)
             val msg = when {
                 contact.isSelfProfile -> "Calling card updated."
                 isNew -> "Contact created."
                 else -> "Contact updated."
             }
             showToast(msg)
+
+            val cfg = uiState.value.syncConfig
+            if (cfg.isConfigured && !saved.isSelfProfile && !saved.isOtherContact) {
+                val labelsById = uiState.value.labels.associateBy { it.id }
+                val remoteEtag = CardDavSyncClient.pushSingleContact(cfg, saved, labelsById)
+                if (!remoteEtag.isNullOrEmpty() && remoteEtag != saved.etag) {
+                    repository.applyRemoteContacts(listOf(saved.copy(etag = remoteEtag)))
+                }
+            }
         }
     }
 

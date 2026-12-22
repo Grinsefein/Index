@@ -20,34 +20,50 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.model.UserRole
 import com.example.data.model.WorkspaceMember
+import com.example.data.sync.SelfHostedSyncConfig
+import com.example.data.sync.SyncMode
 import com.example.domain.FormatUtils
 import com.example.ui.components.AvatarView
 
@@ -60,10 +76,15 @@ fun SettingsScreen(
     compactDensity: Boolean = false,
     contactCount: Int,
     otherContactsCount: Int,
+    syncConfig: SelfHostedSyncConfig = SelfHostedSyncConfig(),
+    isSyncing: Boolean = false,
     onBack: () -> Unit,
     onToggleDarkMode: () -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit = {},
     onSetCompactDensity: (Boolean) -> Unit = {},
+    onSaveSyncConfig: (SyncMode, String, String, String) -> Unit = { _, _, _, _ -> },
+    onSyncNow: () -> Unit = {},
+    onDisconnectSync: () -> Unit = {},
     onOpenCallingCard: () -> Unit,
     onOpenImport: () -> Unit,
     onOpenExport: () -> Unit,
@@ -72,6 +93,19 @@ fun SettingsScreen(
     BackHandler(onBack = onBack)
     var mName by remember { mutableStateOf("") }
     var mEmail by remember { mutableStateOf("") }
+
+    var selectedSyncMode by remember { mutableStateOf(syncConfig.mode) }
+    var syncUrl by remember { mutableStateOf(syncConfig.serverUrl) }
+    var syncUser by remember { mutableStateOf(syncConfig.username) }
+    var syncSecret by remember { mutableStateOf(syncConfig.secret) }
+    var showSecret by remember { mutableStateOf(false) }
+
+    LaunchedEffect(syncConfig.mode, syncConfig.serverUrl, syncConfig.username, syncConfig.secret) {
+        selectedSyncMode = syncConfig.mode
+        syncUrl = syncConfig.serverUrl
+        syncUser = syncConfig.username
+        syncSecret = syncConfig.secret
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Row(
@@ -246,6 +280,252 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                    }
+                }
+            }
+
+            // Self-hosted sync (CardDAV / REST JSON)
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (syncConfig.isConfigured) Icons.Filled.CloudSync else Icons.Filled.CloudOff,
+                                contentDescription = null,
+                                tint = if (syncConfig.lastSyncError.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Self-hosted sync", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Connect your own CardDAV server or REST endpoint. No Firebase or third-party cloud.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            SyncMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = selectedSyncMode == mode,
+                                    onClick = { selectedSyncMode = mode },
+                                    label = { Text(mode.displayName, style = MaterialTheme.typography.labelMedium) },
+                                    modifier = Modifier.testTag("sync_mode_${mode.name.lowercase()}"),
+                                )
+                            }
+                        }
+
+                        if (selectedSyncMode != SyncMode.LOCAL_ONLY) {
+                            val isPlainHttp = syncUrl.trim().lowercase().startsWith("http://")
+                            val urlLabel = if (selectedSyncMode == SyncMode.CARDDAV) {
+                                "CardDAV addressbook URL"
+                            } else {
+                                "REST server base URL"
+                            }
+                            val urlPlaceholder = if (selectedSyncMode == SyncMode.CARDDAV) {
+                                "https://dav.example.com/radicale/user/contacts/"
+                            } else {
+                                "https://kinbook.example.com"
+                            }
+
+                            OutlinedTextField(
+                                value = syncUrl,
+                                onValueChange = { syncUrl = it },
+                                label = { Text(urlLabel) },
+                                placeholder = { Text(urlPlaceholder) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("sync_url_input"),
+                            )
+
+                            if (isPlainHttp) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.WarningAmber,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Text(
+                                            "Unencrypted HTTP — prefer HTTPS, WireGuard, or Tailscale.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                        )
+                                    }
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = syncUser,
+                                onValueChange = { syncUser = it },
+                                label = {
+                                    Text(
+                                        if (selectedSyncMode == SyncMode.CARDDAV) "Username"
+                                        else "Username (optional for token)",
+                                    )
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("sync_username_input"),
+                            )
+
+                            OutlinedTextField(
+                                value = syncSecret,
+                                onValueChange = { syncSecret = it },
+                                label = {
+                                    Text(
+                                        if (selectedSyncMode == SyncMode.CARDDAV) "App password"
+                                        else "Bearer token or password",
+                                    )
+                                },
+                                singleLine = true,
+                                visualTransformation = if (showSecret) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { showSecret = !showSecret },
+                                        modifier = Modifier.testTag("sync_secret_toggle"),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (showSecret) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                            contentDescription = if (showSecret) "Hide secret" else "Show secret",
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("sync_secret_input"),
+                            )
+
+                            if (syncConfig.lastSyncSummary.isNotEmpty() || syncConfig.lastSyncError.isNotEmpty() || syncConfig.lastSyncAt.isNotEmpty()) {
+                                Surface(
+                                    color = if (syncConfig.lastSyncError.isNotEmpty()) {
+                                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        if (syncConfig.lastSyncError.isNotEmpty()) {
+                                            Text(
+                                                syncConfig.lastSyncError,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                            )
+                                        }
+                                        if (syncConfig.lastSyncSummary.isNotEmpty()) {
+                                            Text(
+                                                syncConfig.lastSyncSummary,
+                                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                        }
+                                        if (syncConfig.lastSyncAt.isNotEmpty()) {
+                                            val rel = FormatUtils.formatRelativeTimestamp(syncConfig.lastSyncAt)
+                                            if (rel.isNotEmpty()) {
+                                                Text(
+                                                    "Last synced $rel",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (syncConfig.isConfigured) {
+                                    TextButton(
+                                        onClick = onDisconnectSync,
+                                        enabled = !isSyncing,
+                                        modifier = Modifier.testTag("sync_disconnect_btn"),
+                                    ) {
+                                        Text("Disconnect", color = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                                Spacer(Modifier.weight(1f))
+                                if (syncConfig.isConfigured && selectedSyncMode == syncConfig.mode && syncUrl.trim() == syncConfig.serverUrl && syncUser.trim() == syncConfig.username && syncSecret == syncConfig.secret) {
+                                    OutlinedButton(
+                                        onClick = onSyncNow,
+                                        enabled = !isSyncing,
+                                        modifier = Modifier.testTag("sync_now_btn"),
+                                    ) {
+                                        if (isSyncing) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                            )
+                                        } else {
+                                            Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        }
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (isSyncing) "Syncing…" else "Sync now")
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = {
+                                            onSaveSyncConfig(selectedSyncMode, syncUrl.trim(), syncUser.trim(), syncSecret)
+                                        },
+                                        enabled = !isSyncing && syncUrl.isNotBlank(),
+                                        modifier = Modifier.testTag("sync_save_btn"),
+                                    ) {
+                                        if (isSyncing) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("Syncing…")
+                                        } else {
+                                            Text("Save & Sync")
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (syncConfig.isConfigured) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                FilledTonalButton(
+                                    onClick = onDisconnectSync,
+                                    modifier = Modifier.testTag("sync_switch_local_btn"),
+                                ) {
+                                    Text("Switch to local only")
+                                }
+                            }
                         }
                     }
                 }

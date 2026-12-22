@@ -58,7 +58,14 @@ class KinbookRepository(private val dao: KinbookDao) {
         return expiredIds.size
     }
 
-    suspend fun saveContact(contact: Contact) {
+    suspend fun getAllContactsModel(): List<Contact> = dao.getAllContacts().map { it.toModel() }
+
+    suspend fun applyRemoteContacts(items: List<Contact>) {
+        if (items.isEmpty()) return
+        dao.upsertContacts(items.map(ContactEntity::fromModel))
+    }
+
+    suspend fun saveContact(contact: Contact): Contact {
         val now = Instant.now().toString()
         val updated = contact.copy(
             id = contact.id.ifEmpty { UUID.randomUUID().toString() },
@@ -68,6 +75,7 @@ class KinbookRepository(private val dao: KinbookDao) {
             updatedAt = now,
         )
         dao.upsertContact(ContactEntity.fromModel(updated))
+        return updated
     }
 
     suspend fun promoteOtherContact(contactId: String) {
